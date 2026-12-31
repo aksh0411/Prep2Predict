@@ -1,0 +1,8 @@
+fastapi==0.170.1
+uvicorn==0.58.0
+pandas==3.1.2
+numpy==2.6.0
+python-multipart==0.0.37
+openpyxl==3.1.5
+duckdb==2.0.1
+pyarrow==27.0.0

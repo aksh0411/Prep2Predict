@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="dataclean-token" content="" />
+  <title>Prep2Predict</title>
+  <link rel="stylesheet" href="/static/app.css" />
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <!-- TOP BAR -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
+          <rect x="2" y="2" width="12" height="12" rx="1.5"/>
+          <line x1="2" y1="6" x2="14" y2="6"/>
+          <line x1="6.5" y1="6" x2="6.5" y2="14"/>
+        </svg>
+      </div>
+      <div class="brand-line">
+        <span class="brand-title">Prep2Predict</span>
+        <span class="brand-sep">/</span>
+        <span class="active-file" id="crumbFilename">No dataset</span>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <div class="status-chip" id="apiStatusBadge">
+        <span class="status-dot"></span>
+        <span id="apiStatusText">Connecting…</span>
+      </div>
+      <div class="status-chip mono is-hidden" id="sessionChip">session: <span id="sessionIdBadge"></span></div>
+      <select class="ctrl encoding-select" id="encodingSelect" title="CSV text encoding">
+        <option value="auto">Encoding: Auto</option>
+        <option value="utf-8">UTF-8</option>
+        <option value="utf-8-sig">UTF-8 BOM</option>
+        <option value="cp1252">Windows-1252</option>
+        <option value="latin-1">Latin-1</option>
+        <option value="utf-16">UTF-16</option>
+        <option value="utf-32">UTF-32</option>
+      </select>
+      <input type="file" id="fileInput" class="hidden-input" accept=".csv,.parquet,.json,.jsonl,.ndjson,.xlsx" />
+      <input type="file" id="workflowFileInput" class="hidden-input" accept=".json" />
+      <button type="button" class="btn btn-sm" id="compareModalBtn" disabled title="Compare against another dataset">Compare</button>
+      <button type="button" class="btn btn-sm" id="openPathModalBtn" title="Read a local file without uploading another copy">Open local path</button>
+      <button type="button" class="btn btn-sm" id="uploadTriggerBtn">Upload dataset</button>
+      <button type="button" class="btn btn-dark btn-sm" id="runSafeFixesTopBtn" disabled>Preview safe fixes</button>
+    </div>
+  </header>
+
+  <main class="container" id="mainApp">
+    <!-- IMPORT DIAGNOSTICS BANNER -->
+    <section class="diag-banner is-hidden" id="importDiagBanner" aria-label="Import diagnostics">
+      <div class="diag-badges">
+        <span class="sev-tag low" id="diagRawBadge">Checking import</span>
+        <span class="op-note mono" id="diagEncodingText">utf-8</span>
+        <span class="op-note" id="diagRejectsText"></span>
+        <span class="op-note" id="diagLeadZeroText"></span>
+      </div>
+      <div class="diag-actions">
+        <label class="resume-control"><input type="checkbox" id="resumeToggle" autocomplete="off" disabled aria-describedby="resumeHint" />Resume on reload</label>
+        <span class="op-note" id="resumeHint">This tab only, while the local session lasts.</span>
+        <button type="button" class="btn btn-sm is-hidden" id="viewRejectsBtn">View skipped rows</button>
+        <button type="button" class="btn btn-sm is-hidden" id="detectTypesBtn">Detect &amp; preview types</button>
+      </div>
+    </section>
+
+    <div id="resumeNotice" class="warn-box is-hidden" role="status">
+      <span id="resumeMessage"></span>
+      <button type="button" class="btn btn-sm" id="forgetResume">Forget saved link</button>
+    </div>
+
+    <section class="panel empty-import" id="emptyImport" aria-labelledby="emptyTitle">
+      <h1 id="emptyTitle">Drop a dataset here</h1>
+      <p id="emptyHint">Choose a CSV, Excel (.xlsx), JSON, JSONL, NDJSON or Parquet file. Processing stays on this computer.</p>
+      <button type="button" class="btn btn-accent" id="chooseDatasetBtn">Choose file</button>
+    </section>
+
+    <!-- METRICS STRIP -->
+    <section class="metrics-strip is-hidden" id="datasetMetrics" aria-label="Dataset summary metrics">
+      <div class="metric-cell">
+        <div class="metric-label">Quality score</div>
+        <div class="metric-row">
+          <div class="metric-ring">
+            <svg viewBox="0 0 48 48">
+              <circle cx="24" cy="24" r="19" fill="none" stroke="#e5e5de" stroke-width="4.5"/>
+              <circle id="qualityRingArc" class="ring-arc" cx="24" cy="24" r="19" fill="none" stroke="#0f766e" stroke-width="4.5" stroke-linecap="round"
+                stroke-dasharray="119.38" stroke-dashoffset="24"/>
+            </svg>
+          </div>
+          <div>
+            <div class="metric-value"><span id="kpiQualityScore">—</span><span class="metric-delta" id="kpiQualityDelta">0.0</span></div>
+            <div class="metric-sub" id="kpiQualityIssues">— issues found · — resolved</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="metric-cell">
+        <div class="metric-label">Completeness</div>
+        <div class="metric-value" id="kpiCompleteness">—</div>
+        <div class="meter-track">
+          <svg class="meter-svg" viewBox="0 0 100 6" preserveAspectRatio="none">
+            <rect id="completenessBar" x="0" y="0" width="0" height="6" rx="3" fill="#0f766e"/>
+          </svg>
+        </div>
+        <div class="metric-sub" id="kpiMissingCount">— missing · — invalid</div>
+      </div>
+
+      <div class="metric-cell">
+        <div class="metric-label">Outliers detected</div>
+        <div class="metric-value" id="kpiOutlierTotal">—</div>
+        <div class="metric-sub" id="kpiOutlierBreakdown">IQR (—) · Z-score (—)</div>
+        <div class="metric-sub text-warn" id="kpiOutlierStatus">Checking bounds…</div>
+      </div>
+
+      <div class="metric-cell">
+        <div class="metric-label">Shape &amp; memory</div>
+        <div class="metric-value dim-value" id="kpiDimension">— × —</div>
+        <div class="metric-sub" id="kpiMemory">Memory: —</div>
+        <div class="metric-sub" id="kpiPreviewNote">All rows indexed via DuckDB</div>
+      </div>
+    </section>
+
+    <!-- WORKBENCH -->
+    <section class="workbench is-hidden" id="datasetWorkbench">
+      <!-- LEFT OPERATIONS SIDEBAR -->
+      <aside class="panel sidebar">
+        <div class="sidebar-head">
+          <span>Operations</span>
+          <div class="op-row">
+            <button type="button" class="btn btn-sm" id="restoreOriginalBtn" disabled title="Restore original imported table">Restore</button>
+          </div>
+        </div>
+
+        <!-- Preview mode toggle -->
+        <div class="op-section">
+          <div class="op-body">
+            <label class="export-check">
+              <input type="checkbox" id="previewFirstToggle" checked />
+              <span>Preview diffs before applying changes</span>
+            </label>
+            <div class="op-row">
+              <button type="button" class="chip-btn flex-1" id="openColRulesBtn">Column rules…</button>
+              <button type="button" class="chip-btn flex-1" id="openValidationBtn">Validation…</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Drop Rows & Columns -->
+        <div class="op-section" data-tool="drop">
+          <button class="op-trigger" type="button">
+            <span>Drop rows &amp; columns</span>
+            <span class="op-caret">▾</span>
+          </button>
+          <div class="op-body">
+            <select class="ctrl" id="dropColSelect"><option value="">Select a column…</option></select>
+            <div class="op-row flex-nowrap">
+              <button type="button" class="btn btn-danger-outline btn-sm flex-1" id="dropColumnBtn">Drop column</button>
+              <button type="button" class="chip-btn" id="cleanSentinelsBtn" title="Convert 'N/A', 'null', '-', '' to NULL">Clean N/A</button>
+            </div>
+            <div class="op-row flex-nowrap">
+              <button type="button" class="chip-btn danger flex-1" id="dropNullRowsBtn">
+                Null rows (<span id="dropNullRowsCount">0</span>)
+              </button>
+              <button type="button" class="chip-btn danger flex-1" id="dropInvalidRowsBtn">
+                Invalid (<span id="dropInvalidRowsCount">0</span>)
+              </button>
+            </div>
+            <div class="op-row flex-nowrap">
+              <input type="number" class="ctrl tnum w-68" id="highNullThreshold" value="40" min="5" max="100" step="5" title="Missingness threshold %" />
+              <button type="button" class="chip-btn flex-1" id="dropHighNullColsBtn">Drop cols ≥ % null</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Missing Value Imputation -->
+        <div class="op-section" data-tool="missing">
+          <button class="op-trigger" type="button">
+            <span>Missing values</span>
+            <span class="op-caret">▾</span>
+          </button>
+          <div class="op-body">
+            <select class="ctrl" id="missingColSelect"><option value="">All applicable columns</option></select>
+            <div class="op-row" id="missingStrategyGroup">
+              <button type="button" class="chip-btn active" data-strategy="impute-mean">Mean</button>
+              <button type="button" class="chip-btn" data-strategy="impute-median">Median</button>
+              <button type="button" class="chip-btn" data-strategy="impute-mode">Mode</button>
+              <button type="button" class="chip-btn" data-strategy="impute-constant">Constant</button>
+              <button type="button" class="chip-btn" data-strategy="drop">Drop</button>
+            </div>
+            <input type="text" class="ctrl is-hidden" id="constantValueInput" placeholder="Fill value (e.g. 0 or Unknown)" />
+            <div class="op-row flex-between">
+              <span class="op-note" id="missingSelectedLabel">Method: Mean</span>
+              <button type="button" class="btn btn-accent btn-sm" id="applyMissingBtn">Apply</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Outliers -->
+        <div class="op-section" data-tool="outlier">
+          <button class="op-trigger" type="button">
+            <span>Outlier handling</span>
+            <span class="op-caret">▾</span>
+          </button>
+          <div class="op-body">
+            <div class="op-row flex-between">
+              <div class="op-row" id="outlierMethodGroup">
+                <button type="button" class="chip-btn active" data-method="iqr">IQR</button>
+                <button type="button" class="chip-btn" data-method="zscore">Z-score</button>
+                <button type="button" class="chip-btn" data-method="range">Range</button>
+              </div>
+            </div>
+            <div class="param-grid" id="outlierIqrZParams">
+              <label class="param-label">IQR ×
+                <input type="number" class="ctrl tnum" id="iqrFactorInput" value="1.5" min="0.5" max="10" step="0.1" />
+              </label>
+              <label class="param-label">|Z| &gt;
+                <input type="number" class="ctrl tnum" id="zThresholdInput" value="3.0" min="0.5" max="10" step="0.1" />
+              </label>
+            </div>
+            <div class="param-grid is-hidden" id="outlierRangeParams">
+              <label class="param-label">Min
+                <input type="number" class="ctrl tnum" id="rangeMinInput" placeholder="e.g. 0" step="any" />
+              </label>
+              <label class="param-label">Max
+                <input type="number" class="ctrl tnum" id="rangeMaxInput" placeholder="e.g. 5000" step="any" />
+              </label>
+            </div>
+            <select class="ctrl" id="outlierColSelect"><option value="">All numeric columns</option></select>
+            <div class="op-row">
+              <button type="button" class="chip-btn active" id="outlierHighlightBtn">Highlight: On</button>
+              <button type="button" class="chip-btn" id="outlierRemoveBtn">Remove</button>
+              <button type="button" class="chip-btn" id="outlierWinsorizeBtn">Winsorize</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Scaling & Encoding -->
+        <div class="op-section collapsed" data-tool="scaling">
+          <button class="op-trigger" type="button">
+            <span>Scaling &amp; encoding</span>
+            <span class="op-caret">▾</span>
+          </button>
+          <div class="op-body">
+            <select class="ctrl" id="featureColSelect"><option value="">Auto-select columns</option></select>
+            <div class="op-row">
+              <button type="button" class="chip-btn" id="oheBtn">One-hot (≤15)</button>
+              <button type="button" class="chip-btn" id="minmaxBtn">Min-Max [0,1]</button>
+              <button type="button" class="chip-btn" id="zscoreScaleBtn">Z-score scale</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Text cleanup -->
+        <div class="op-section collapsed" data-tool="text">
+          <button class="op-trigger" type="button">
+            <span>Text cleanup</span>
+            <span class="op-caret">▾</span>
+          </button>
+          <div class="op-body">
+            <select class="ctrl" id="textColSelect"><option value="">All text columns</option></select>
+            <div class="op-row">
+              <button type="button" class="chip-btn active" data-case="lower" id="caseLowerBtn">lower</button>
+              <button type="button" class="chip-btn" data-case="upper" id="caseUpperBtn">UPPER</button>
+              <button type="button" class="chip-btn" data-case="title" id="caseTitleBtn">Title</button>
+            </div>
+            <input type="text" class="ctrl mono" id="regexPatternInput" placeholder="Regex pattern (optional)" />
+            <input type="text" class="ctrl mono" id="regexReplaceInput" placeholder="Replacement text (default empty)" />
+            <div class="op-row">
+              <button type="button" class="chip-btn" id="trimTextBtn">Trim spaces</button>
+              <button type="button" class="chip-btn" id="caseTextBtn">Apply case</button>
+              <button type="button" class="chip-btn" id="regexTextBtn">Regex replace</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Duplicates, Conflicts & Types -->
+        <div class="op-section collapsed" data-tool="dedup">
+          <button class="op-trigger" type="button">
+            <span>Duplicates, keys &amp; types</span>
+            <span class="op-caret">▾</span>
+          </button>
+          <div class="op-body">
+            <button type="button" class="chip-btn w-full" id="dedupBtn">
+              Drop exact duplicates (<span id="dupCountBtn">0</span>)
+            </button>
+            <div class="op-row flex-nowrap">
+              <select class="ctrl" id="conflictKeySelect" aria-label="Primary key column"></select>
+              <button type="button" class="btn btn-sm" id="reviewConflictsBtn">Review conflicts</button>
+            </div>
+            <details id="keyDetails" class="key-details">
+              <summary>Additional key columns</summary>
+              <div id="extraKeys"></div>
+              <p class="op-note">All selected fields must match. Rows with incomplete keys stay separate.</p>
+            </details>
+            <div class="op-row flex-nowrap">
+              <select class="ctrl" id="castColSelect"></select>
+              <select class="ctrl w-88" id="castTypeSelect">
+                <option value="int">Int</option>
+                <option value="float">Float</option>
+                <option value="date">Date</option>
+                <option value="bool">Bool</option>
+                <option value="category">Category</option>
+                <option value="string">String</option>
+              </select>
+              <button type="button" class="btn btn-sm" id="castBtn">Cast</button>
+            </div>
+            <button type="button" class="chip-btn w-full" id="fixNumericTextBtn">Parse currency/numeric text</button>
+          </div>
+        </div>
+
+        <!-- History / Undo-Redo -->
+        <div class="op-section">
+          <div class="history-head">
+            <span class="history-title">History</span>
+            <div class="op-row">
+              <button type="button" class="btn btn-sm" id="undoBtn" disabled>Undo</button>
+              <button type="button" class="btn btn-sm" id="redoBtn" disabled>Redo</button>
+            </div>
+          </div>
+          <ol class="history-list" id="auditList">
+            <li><strong>1</strong>Waiting for backend…</li>
+          </ol>
+        </div>
+      </aside>
+
+      <!-- RIGHT STAGE -->
+      <div class="main-stack">
+        <!-- DATA TABLE -->
+        <section class="panel grid-panel" id="dropZonePanel">
+          <div class="grid-header">
+            <div class="grid-title-group">
+              <span class="grid-title">Data preview</span>
+              <span class="grid-count" id="gridCountBadge">—</span>
+            </div>
+            <div class="op-row">
+              <button type="button" class="btn btn-sm" id="jumpChartsBtn">Charts ↓</button>
+              <button type="button" class="btn btn-sm" id="jumpRecsBtn">Recommendations ↓ (<span id="recsJumpCount">0</span>)</button>
+            </div>
+          </div>
+
+          <div class="grid-toolbar">
+            <div class="search-box">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/>
+              </svg>
+              <input type="text" id="searchInput" placeholder="Filter preview rows…" />
+            </div>
+
+            <select class="ctrl w-auto min-w-150" id="filterModeSelect" title="Filter rows across dataset">
+              <option value="all">Rows: All</option>
+              <option value="missing">Rows with NULLs / blanks</option>
+              <option value="invalid">Rows with invalid values</option>
+              <option value="outliers">Rows with outliers</option>
+            </select>
+
+            <select class="ctrl w-auto min-w-140" id="colFilterSelect" title="Filter visible columns">
+              <option value="all">Cols: All</option>
+              <option value="numeric">Cols: Numeric only</option>
+              <option value="categorical">Cols: Text / category</option>
+            </select>
+
+            <button type="button" class="btn btn-sm" id="copyCsvBtn" title="Copy current table page as CSV">Copy page CSV</button>
+
+            <div class="export-wrap">
+              <button type="button" class="btn btn-sm" id="exportMenuBtn">Export &amp; Recipes ▾</button>
+              <div class="export-menu" id="exportDropdown">
+                <label class="export-check" id="neutralizeLabel">
+                  <input type="checkbox" id="neutralizeFormulasCheck" checked />
+                  <span>Neutralize text formulas (<code>'</code>)</span>
+                </label>
+                <div class="export-divider"></div>
+                <button type="button" data-export="csv"><span>CSV file</span><span class="mono text-faint">.csv</span></button>
+                <button type="button" data-export="parquet"><span>Parquet (ZSTD)</span><span class="mono text-faint">.parquet</span></button>
+                <button type="button" data-export="xlsx"><span>Excel workbook</span><span class="mono text-faint">.xlsx</span></button>
+                <button type="button" data-export="json"><span>JSON records</span><span class="mono text-faint">.json</span></button>
+                <div class="export-divider"></div>
+                <button type="button" id="exportWorkflowBtn"><span>Save workflow</span><span class="mono text-faint">.json</span></button>
+                <button type="button" id="importWorkflowBtn"><span>Replay workflow…</span><span class="mono text-faint">.json</span></button>
+                <button type="button" id="viewRecipeBtn"><span>Python pandas recipe</span><span class="mono text-faint">.py</span></button>
+                <button type="button" id="exportAuditBtn"><span>Redacted audit report</span><span class="mono text-faint">.json</span></button>
+              </div>
+            </div>
+          </div>
+
+          <div class="table-scroll" id="tableShell">
+            <table class="data-grid" id="dataTable">
+              <thead id="tableHead"></thead>
+              <tbody id="tableBody"></tbody>
+            </table>
+          </div>
+
+          <div class="grid-footer">
+            <div class="pager">
+              <span class="pager-info" id="tableFooterInfo">Rows 0–0 of 0</span>
+              <select class="pager-select" id="pageSizeSelect" title="Rows per page">
+                <option value="50">50 / page</option>
+                <option value="100" selected>100 / page</option>
+                <option value="250">250 / page</option>
+                <option value="500">500 / page</option>
+                <option value="1000">1000 / page</option>
+              </select>
+              <button type="button" class="btn btn-sm" id="pageFirstBtn" title="First page">«</button>
+              <button type="button" class="btn btn-sm" id="pagePrevBtn">‹ Prev</button>
+              <input type="number" class="pager-input" id="pageJumpInput" min="1" value="1" title="Type page number and press Enter" />
+              <span class="op-note mono" id="pageTotalLabel">/ 1</span>
+              <button type="button" class="btn btn-sm" id="pageNextBtn">Next ›</button>
+              <button type="button" class="btn btn-sm" id="pageLastBtn" title="Last page">»</button>
+            </div>
+            <span>
+              <span class="legend-dot legend-null"></span>Null
+              &nbsp;&nbsp;
+              <span class="legend-dot legend-invalid"></span>Invalid
+              &nbsp;&nbsp;
+              <span class="legend-dot legend-outlier"></span>Outlier
+            </span>
+          </div>
+        </section>
+
+        <!-- CHARTS ROW -->
+        <section class="charts-row" id="analyticsSection">
+          <div class="panel">
+            <div class="card-head">
+              <span class="card-title">Pearson correlation</span>
+              <span class="op-note mono" id="corrMetaLabel">—</span>
+            </div>
+            <div class="card-body">
+              <div class="heatmap-scroll" id="heatmapContainer">
+                <div class="op-note">Loading correlation matrix…</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="card-head">
+              <span class="card-title">Distribution &amp; charts</span>
+              <div class="seg-tabs" id="chartTabs">
+                <button type="button" class="seg-tab active" data-chart="distribution">Histogram</button>
+                <button type="button" class="seg-tab" data-chart="boxplot">Box plot</button>
+                <button type="button" class="seg-tab" data-chart="scatter">Scatter</button>
+                <button type="button" class="seg-tab" data-chart="quality">Completeness</button>
+              </div>
+            </div>
+            <div class="card-body flex-col-gap">
+              <div class="op-row" id="chartSelectorsRow">
+                <select class="ctrl w-auto min-w-140" id="chartColX"></select>
+                <span class="op-note is-hidden" id="chartVsLabel">vs</span>
+                <select class="ctrl w-auto min-w-140 is-hidden" id="chartColY"></select>
+              </div>
+              <div class="chart-canvas" id="chartStage">
+                <div class="op-note text-center">Loading charts…</div>
+              </div>
+              <div class="chart-caption" id="chartCaption"></div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- QUALITY RECOMMENDATIONS -->
+    <section class="panel recs-panel is-hidden" id="recommendationsSection">
+      <div class="recs-head">
+        <div>
+          <div class="recs-title">
+            Quality Recommendations
+            <span class="sev-tag neutral" id="recCountBadge">Checking…</span>
+          </div>
+          <div class="recs-sub" id="recSummaryText">Rule-based checks computed from the columns, distributions, and anomalies in your loaded file.</div>
+        </div>
+
+        <div class="recs-controls">
+          <span class="sev-tag critical is-hidden" id="recCritCount">0 critical</span>
+          <span class="sev-tag high is-hidden" id="recHighCount">0 high</span>
+          <button type="button" class="btn btn-accent btn-sm" id="applyAllSuggestionsBtn">Preview safe fixes</button>
+          <button type="button" class="btn btn-sm" id="toggleRecsBtn">Collapse</button>
+        </div>
+      </div>
+
+      <div class="recs-list" id="recommendationsList">
+        <div class="rec-row"><span class="op-note">Analyzing dataset…</span></div>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast-stack" id="toastContainer"></div>
+
+  <!-- Local Path Modal -->
+  <div class="modal-backdrop" id="localPathModal" role="dialog" aria-modal="true" aria-labelledby="localPathTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <span id="localPathTitle">Open local file</span>
+        <button type="button" class="btn btn-sm" id="closePathModalBtn">Close</button>
+      </div>
+      <div class="modal-body">
+        <p class="op-note note-md">
+          Choose CSV, Parquet, JSON, JSONL, NDJSON or XLSX. For larger files, prefer CSV or Parquet. Excel files load into memory. Keep identifiers as text in the source file.</p>
+        <div class="op-row flex-nowrap">
+          <input type="text" class="ctrl mono flex-1" id="localPathInput" placeholder="e.g. D:\Datasets\sales.csv" />
+          <button type="button" class="btn btn-sm" id="browseDiskBtn">Browse…</button>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-sm" id="cancelPathBtn">Cancel</button>
+        <button type="button" class="btn btn-dark btn-sm" id="confirmLoadPathBtn">Load from disk</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Dry-Run Preview Modal -->
+  <div class="modal-backdrop" id="previewModal" role="dialog" aria-modal="true" aria-labelledby="previewModalTitle">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <span id="previewModalTitle">Preview proposed changes</span>
+        <button type="button" class="btn btn-sm" id="closePreviewModalBtn">Close</button>
+      </div>
+      <div class="modal-body" id="previewModalBody"></div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-sm" id="cancelPreviewBtn">Cancel</button>
+        <button type="button" class="btn btn-sm" id="downloadPreviewCsvBtn">Download preview CSV</button>
+        <button type="button" class="btn btn-dark btn-sm" id="confirmApplyPreviewBtn">Apply to dataset</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Studio / Multi-Purpose Modal (Column Rules, Conflicts, Validation, Compare, Recipe, Rejects) -->
+  <div class="modal-backdrop" id="studioModal" role="dialog" aria-modal="true" aria-labelledby="studioModalTitle">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <span id="studioModalTitle">Studio Tool</span>
+        <button type="button" class="btn btn-sm" id="closeStudioModalBtn">Close</button>
+      </div>
+      <div class="modal-body" id="studioModalBody"></div>
+      <div class="modal-foot" id="studioModalFoot"></div>
+    </div>
+  </div>
+</body>
+</html>
